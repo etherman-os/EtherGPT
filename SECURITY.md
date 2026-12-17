@@ -30,3 +30,17 @@ The OpenAI tunnel runtime key is stored in macOS Keychain or a mode-`0600` Linux
 ## Reporting a vulnerability
 
 Open a private GitHub security advisory in the repository. Do not include active API keys, tunnel IDs, authentication headers, or private command output in a public issue.
+
+## Local access in 0.2.0
+
+Bind the gateway and tunnel health listener to 127.0.0.1. The managed tunnel
+adds a private gateway header. Dashboard APIs use a separate key. Both keys
+are randomly generated in the configuration directory under `secrets/` (0700)
+as owner-only files (0600). The unlock page and minimal health probes remain
+available without a key. Existing scripts calling /api/status require the
+dashboard key in X-EtherGPT-Key. Use /readyz for basic monitoring.
+
+For rotation, stop the service, move the affected .key file to protected
+storage and start the service again. Full access still allows the operating
+system account and its tools to read these files. Scoped mode disallows
+registry changes over MCP. Existing child tools retain their own permissions.

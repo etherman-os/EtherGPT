@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dashboardItem = item("Open Dashboard", #selector(openDashboard))
         dashboardItem.tag = 101
         menu.addItem(dashboardItem)
+        menu.addItem(item("Show Dashboard Key in Finder", #selector(revealDashboardKey)))
         menu.addItem(item("Enable & Start (Auto-start ON)", #selector(enableService)))
         menu.addItem(item("Restart", #selector(restartService)))
         menu.addItem(item("Disable & Stop (Auto-start OFF)", #selector(disableService)))
@@ -62,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupRequired() -> Bool {
-        let url = URL(string: "http://127.0.0.1:8766/api/status")!
+        let url = URL(string: "http://127.0.0.1:8766/readyz")!
         var request = URLRequest(url: url)
         request.timeoutInterval = 1.5
         let semaphore = DispatchSemaphore(value: 0)
@@ -178,6 +179,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let escaped = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let script = "tell application \"Terminal\"\nactivate\ndo script \"\(escaped)\"\nend tell"
         NSAppleScript(source: script)?.executeAndReturnError(nil)
+    }
+
+    @objc private func revealDashboardKey() {
+        let key = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/ethergpt/secrets/dashboard.key")
+        if FileManager.default.fileExists(atPath: key.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([key])
+        } else {
+            showError("Dashboard key unavailable", "Start EtherGPT first.")
+        }
     }
 
     @objc private func openDashboard() {

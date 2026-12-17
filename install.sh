@@ -37,7 +37,11 @@ fi
 # Background services have a deliberately smaller PATH than an interactive
 # shell. Do not skip the managed copy merely because an unrelated
 # tunnel-client happens to be discoverable from the user's shell.
-if [[ ! -x "$TUNNEL_TARGET" && "${ETHERGPT_SKIP_TUNNEL_INSTALL:-0}" != "1" ]]; then
+if [[ "${ETHERGPT_SKIP_TUNNEL_INSTALL:-0}" != "1" ]] && {
+  [[ ! -x "$TUNNEL_TARGET" ]] ||
+  [[ "$("$TUNNEL_TARGET" --version 2>/dev/null || true)" == 0.0.11+* ]] ||
+  [[ -n "${TUNNEL_CLIENT_VERSION:-}" ]]
+}; then
   echo
   echo "Installing the verified official OpenAI tunnel-client…"
   "$ROOT_DIR/scripts/install-tunnel-client.sh"

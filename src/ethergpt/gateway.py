@@ -90,7 +90,15 @@ DASHBOARD_HTML = """<!doctype html>
     }
   </style>
 </head>
-<body><main>
+<body>
+<form id="unlock" style="max-width:480px;margin:10vh auto;padding:20px">
+  <h1>Unlock EtherGPT</h1>
+  <p>Enter the dashboard key from the computer running EtherGPT. The default file is <code>~/.config/ethergpt/secrets/dashboard.key</code>.</p>
+  <p><label>Choose dashboard.key <input type="file" id="key-file"></label></p>
+  <input id="local-key" placeholder="Or paste your dashboard key" aria-label="Dashboard key" type="password" autocomplete="off" required>
+  <p><button class="primary">Unlock dashboard</button> <span id="auth-message"></span></p>
+</form>
+<main hidden>
   <header>
     <div><h1>EtherGPT</h1><p class="sub">One private ChatGPT connection for this machine and all of its MCP servers.</p></div>
     <button id="config-button">Config &amp; setup</button>
@@ -128,6 +136,37 @@ DASHBOARD_HTML = """<!doctype html>
 </main>
 <script>
 let formInitialized = false;
+let dashboardKey = '';
+const unlock = document.querySelector('#unlock');
+const main = document.querySelector('main');
+async function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers);
+  headers.set('X-EtherGPT-Key', dashboardKey);
+  const response = await fetch(path, {...options, headers, redirect:'error', cache:'no-store'});
+  if (response.status === 403) {
+    dashboardKey = '';
+    document.querySelector('#auth-message').textContent = 'Check your dashboard key.';
+    unlock.hidden = false;
+    main.hidden = true;
+    throw new Error('Dashboard locked');
+  }
+  return response;
+}
+document.querySelector('#key-file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file || file.size > 128 || file.name !== 'dashboard.key') {
+    document.querySelector('#auth-message').textContent = 'Choose dashboard.key';
+    return;
+  }
+  document.querySelector('#local-key').value = (await file.text()).trim();
+  unlock.requestSubmit();
+});
+unlock.addEventListener('submit', async event => {
+  event.preventDefault();
+  dashboardKey = document.querySelector('#local-key').value.trim();
+  unlock.reset();
+  await refresh();
+});
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[character]));
 }
@@ -143,8 +182,11 @@ function syncAccessFields() {
 }
 async function refresh() {
   try {
-    const response = await fetch('/api/status');
+    const response = await apiFetch('/api/status');
+    if (!response.ok) throw new Error('Status unavailable');
     const data = await response.json();
+    unlock.hidden = true;
+    main.hidden = false;
     const setupRequired = !data.setup_complete;
     document.querySelector('#setup-banner').classList.toggle('hidden', !setupRequired);
     document.querySelector('#setup-missing').textContent = setupRequired
@@ -183,12 +225,12 @@ async function refresh() {
   }
 }
 async function setEnabled(name, enabled) {
-  await fetch('/api/server/enabled', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name, enabled})});
+  await apiFetch('/api/server/enabled', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name, enabled})});
   await refresh();
 }
 async function removeServer(name) {
   if (!confirm(`Remove ${name}?`)) return;
-  await fetch('/api/server/remove', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name})});
+  await apiFetch('/api/server/remove', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name})});
   await refresh();
 }
 document.querySelector('#config-button').addEventListener('click', openSetup);
@@ -203,7 +245,7 @@ document.querySelector('#setup-form').addEventListener('submit', async event => 
   const values = Object.fromEntries(new FormData(event.target));
   values.acknowledge_full_access = document.querySelector('#full-access').checked;
   try {
-    const response = await fetch('/api/setup', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(values)});
+    const response = await apiFetch('/api/setup', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(values)});
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || 'Could not save setup');
     result.className = 'form-result ok';
@@ -222,11 +264,11 @@ document.querySelector('#setup-form').addEventListener('submit', async event => 
 document.querySelector('#add-http').addEventListener('submit', async event => {
   event.preventDefault();
   const values = Object.fromEntries(new FormData(event.target));
-  const response = await fetch('/api/server/http', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(values)});
+  const response = await apiFetch('/api/server/http', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(values)});
   if (!response.ok) alert((await response.json()).error || 'Could not add MCP');
   else { event.target.reset(); await refresh(); }
 });
-refresh(); setInterval(refresh, 5000);
+setInterval(() => { if (dashboardKey) refresh(); }, 5000);
 </script></body></html>"""
 
 
@@ -318,7 +360,16 @@ class ChildClientPool:
                 )
                 await client.__aenter__()
                 self._clients[name] = (fingerprint, client)
-            yield self._clients[name][1]
+            try:
+                yield self._clients[name][1]
+            except (Exception, asyncio.CancelledError):
+                # Never replay a potentially mutating tool. Reconnect on the next request.
+                _, stale = self._clients.pop(name)
+                try:
+                    await stale.__aexit__(None, None, None)
+                except Exception:
+                    pass
+                raise
 
     async def invalidate(self, name: str) -> None:
         lock = self._locks.setdefault(name, asyncio.Lock())
@@ -358,6 +409,11 @@ def create_gateway(config_path: Path | None = None) -> FastMCP:
     )
     register_host_tools(mcp, initial)
 
+    def require_registry_admin() -> None:
+        access = initial["access"]
+        if access["mode"] != "full" or not access.get("acknowledged_full_access"):
+            raise PermissionError("Registry changes require acknowledged full access or local administration")
+
     for child_name, child_server in initial.get("servers", {}).items():
         if child_server.get("enabled", True) and child_server.get("expose", "dynamic") == "direct":
             mcp.mount(
@@ -385,7 +441,7 @@ def create_gateway(config_path: Path | None = None) -> FastMCP:
                 "tool_count": 0,
                 "latency_ms": round((time.monotonic() - started) * 1000),
                 "checked_at": int(time.time()),
-                "error": f"{type(exc).__name__}: {exc}"[:600],
+                "error": type(exc).__name__,
             }
         runtime_states[server_name] = state
         return {"server": server_name, **state}
@@ -485,7 +541,7 @@ def create_gateway(config_path: Path | None = None) -> FastMCP:
                     "status": "failed",
                     "tool_count": 0,
                     "checked_at": int(time.time()),
-                    "error": f"{type(exc).__name__}: {exc}"[:600],
+                    "error": type(exc).__name__,
                 }
                 return name, None, runtime_states[name]["error"]
 
@@ -574,6 +630,7 @@ def create_gateway(config_path: Path | None = None) -> FastMCP:
     )
     async def mcp_set_enabled(server_name: str, enabled: bool) -> dict[str, Any]:
         """Enable or disable a registered child MCP server."""
+        require_registry_admin()
         current = load_config(path)
         if server_name not in current.get("servers", {}):
             raise KeyError(f"Unknown MCP server: {server_name}")
@@ -610,6 +667,7 @@ def create_gateway(config_path: Path | None = None) -> FastMCP:
         expose: Literal["dynamic", "direct"] = "dynamic",
     ) -> dict[str, Any]:
         """Register or replace a local stdio MCP command in this machine's registry."""
+        require_registry_admin()
         validate_server_name(server_name)
         if not command:
             raise ValueError("command cannot be empty")
@@ -650,6 +708,7 @@ def create_gateway(config_path: Path | None = None) -> FastMCP:
         expose: Literal["dynamic", "direct"] = "dynamic",
     ) -> dict[str, Any]:
         """Register or replace a Streamable HTTP MCP server in this machine's registry."""
+        require_registry_admin()
         validate_server_name(server_name)
         current = load_config(path)
         entry: dict[str, Any] = {
@@ -681,6 +740,7 @@ def create_gateway(config_path: Path | None = None) -> FastMCP:
     )
     async def mcp_remove(server_name: str) -> dict[str, Any]:
         """Remove a child MCP from the EtherGPT registry."""
+        require_registry_admin()
         current = load_config(path)
         if server_name not in current.get("servers", {}):
             raise KeyError(f"Unknown MCP server: {server_name}")
@@ -706,10 +766,11 @@ def create_gateway(config_path: Path | None = None) -> FastMCP:
             current = load_config(path)
             snapshot = _status_snapshot(current)
             status = "ready" if snapshot["setup_complete"] else "setup_required"
-            return JSONResponse({"status": status, **snapshot})
+            return JSONResponse({"status": status, "setup_complete": snapshot["setup_complete"],
+                                 "version": __version__})
         except Exception as exc:
             return JSONResponse(
-                {"status": "not_ready", "error": f"{type(exc).__name__}: {exc}"}, status_code=503
+                {"status": "not_ready"}, status_code=503
             )
 
     @mcp.custom_route("/api/status", methods=["GET"])
@@ -838,6 +899,10 @@ def create_gateway(config_path: Path | None = None) -> FastMCP:
 
     @mcp.custom_route("/ui", methods=["GET"])
     async def dashboard(request: Request) -> HTMLResponse:
-        return HTMLResponse(DASHBOARD_HTML)
+        return HTMLResponse(DASHBOARD_HTML, headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "Referrer-Policy": "no-referrer",
+        })
 
     return mcp

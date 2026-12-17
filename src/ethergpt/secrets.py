@@ -4,6 +4,7 @@ import getpass
 import os
 import platform
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .config import default_config_path
@@ -25,12 +26,6 @@ def set_runtime_key(key: str) -> None:
     if platform.system() == "Darwin":
         account = getpass.getuser()
         subprocess.run(
-            ["security", "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account],
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        subprocess.run(
             [
                 "security",
                 "add-generic-password",
@@ -48,8 +43,13 @@ def set_runtime_key(key: str) -> None:
         return
     path = _linux_secret_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(key.strip() + "\n", encoding="utf-8")
-    os.chmod(path, 0o600)
+    fd, temp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(key.strip() + "\n")
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
 
 
 def get_runtime_key() -> str | None:

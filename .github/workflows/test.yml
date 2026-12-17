@@ -18,10 +18,13 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --locked --extra dev
-      - run: uv run --extra dev pytest -q
+      - run: uv run --locked --extra dev pytest -q
+      - run: bash tests/test_github_helpers.sh
 
   macos-menu:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - run: swiftc -typecheck macos/EtherGPTMenu.swift -framework Cocoa
+      - run: swiftc -typecheck macos/EtherGPTLaunchLogic.swift macos/EtherGPTLauncher.swift -framework Cocoa
+      - run: bash tests/test_macos_app.sh

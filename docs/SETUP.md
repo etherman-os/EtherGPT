@@ -237,6 +237,13 @@ Refresh because the stable dispatcher tools stay unchanged.
 
 ### Dashboard
 
+Since 0.2.0, unlock the local dashboard with the **dashboard.key** file in
+`~/.config/ethergpt/secrets/`. On macOS use **Show Dashboard Key in Finder**
+and select the file on the unlock page. The page keeps the key in memory only.
+Use the administrative account on a headless machine and forward port 8766
+to the same local port over SSH. Keep both local keys private. The tunnel
+uses a separate, automatically configured gateway key.
+
 Open [http://127.0.0.1:8766/ui](http://127.0.0.1:8766/ui), run `ethergpt ui`, or
 use **Open Dashboard** on macOS. Missing connection details open this page as a
 first-time setup wizard. Later, expand **Config & setup** to change the machine

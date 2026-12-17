@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ethergpt-host"
-version = "0.1.5"
+version = "0.2.0"
 description = "Connect ChatGPT Web to one computer and all of its MCP servers through one OpenAI Secure MCP Tunnel"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Berkay" }]
 dependencies = [
-  "fastmcp>=3.0,<4",
+  "fastmcp>=4.2.10,<5",
 ]
 
 [project.optional-dependencies]

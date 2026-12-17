@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import os
 import platform
 import signal
@@ -16,11 +17,63 @@ from mcp.types import ToolAnnotations
 from .config import resolve_access_path
 
 
-def _clip(value: str, limit: int) -> tuple[str, bool]:
-    if len(value) <= limit:
-        return value, False
-    half = max(1, (limit - 80) // 2)
-    return value[:half] + "\n\n... [TRUNCATED] ...\n\n" + value[-half:], True
+class _Preview:
+    """Keep both ends of a UTF-8 stream while draining it to EOF."""
+
+    def __init__(self, limit: int):
+        self.limit = max(1, limit)
+        self.head = self.tail = ""
+        self.total = 0
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def feed(self, chunk: bytes) -> None:
+        text = self.decoder.decode(chunk, final=not chunk)
+        self.total += len(text)
+        count = max(0, self.limit - len(self.head))
+        self.head += text[:count]
+        if len(text) > count:
+            self.tail = (self.tail + text[count:])[-self.limit:]
+
+    def result(self) -> tuple[str, bool]:
+        if self.total <= self.limit:
+            return self.head, False
+        marker = "\n... [TRUNCATED] ...\n"
+        if self.limit <= len(marker) + 1:
+            return self.head, True
+        left = (self.limit - len(marker)) // 2
+        right = self.limit - len(marker) - left
+        return self.head[:left] + marker + (self.head + self.tail)[-right:], True
+
+
+async def _capture(process: asyncio.subprocess.Process, limit: int, timeout: int):
+    async def drain(stream: asyncio.StreamReader) -> tuple[str, bool]:
+        preview = _Preview(limit)
+        while chunk := await stream.read(65536):
+            preview.feed(chunk)
+        preview.feed(b"")
+        return preview.result()
+
+    assert process.stdout is not None and process.stderr is not None
+    readers = asyncio.gather(drain(process.stdout), drain(process.stderr), process.wait())
+    timed_out = False
+    try:
+        await asyncio.wait_for(asyncio.shield(readers), timeout)
+    except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.wait_for(asyncio.shield(readers), 5)
+        except asyncio.TimeoutError:
+            readers.cancel()
+            await asyncio.gather(readers, return_exceptions=True)
+            raise TimeoutError("Process left output streams open") from exc
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        timed_out = True
+    stdout, stderr, _ = readers.result()
+    return stdout, stderr, timed_out
 
 
 def register_host_tools(mcp: FastMCP, config: dict[str, Any]) -> None:
@@ -105,23 +158,8 @@ def register_host_tools(mcp: FastMCP, config: dict[str, Any]) -> None:
             )
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-        timed_out = False
-        try:
-            stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                process.communicate(), timeout=timeout
-            )
-        except asyncio.TimeoutError:
-            timed_out = True
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            stdout_bytes, stderr_bytes = await process.communicate()
-        stdout, stdout_truncated = _clip(
-            stdout_bytes.decode("utf-8", errors="replace"), max_output
-        )
-        stderr, stderr_truncated = _clip(
-            stderr_bytes.decode("utf-8", errors="replace"), max_output
+        (stdout, stdout_truncated), (stderr, stderr_truncated), timed_out = await _capture(
+            process, max_output, timeout
         )
         return {
             "ok": process.returncode == 0 and not timed_out,
@@ -146,13 +184,23 @@ def register_host_tools(mcp: FastMCP, config: dict[str, Any]) -> None:
     )
     def host_read_file(path: str, max_chars: int | None = None) -> dict[str, Any]:
         """Read a text or UTF-8-decodable file from the host."""
+        require_full_access_acknowledgement()
         resolved = resolve_access_path(config, path)
         limit = min(max_read, max(1, int(max_chars or max_read)))
-        data = resolved.read_bytes()
-        content, truncated = _clip(data.decode("utf-8", errors="replace"), limit)
+        preview = _Preview(limit)
+        with resolved.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            if size > limit * 8:
+                preview.feed(handle.read(limit * 4))
+                handle.seek(-limit * 4, os.SEEK_END)
+                preview.feed(handle.read(limit * 4))
+            else:
+                preview.feed(handle.read(limit * 8 + 1))
+        preview.feed(b"")
+        content, truncated = preview.result()
         return {
             "path": str(resolved),
-            "size_bytes": len(data),
+            "size_bytes": size,
             "content": content,
             "truncated": truncated,
         }
@@ -254,6 +302,14 @@ def register_host_tools(mcp: FastMCP, config: dict[str, Any]) -> None:
                     if len(buffer) > max_output * 4:
                         del buffer[: len(buffer) - max_output * 4]
 
+            await process.wait()
+            # Retain the newest 64 completed jobs without evicting live processes.
+            finished = [key for key, entry in list(processes.items())
+                        if entry.get("finished") is not None]
+            processes[process_id]["finished"] = time.monotonic()
+            for key in sorted(finished, key=lambda k: processes[k]["finished"])[:-63]:
+                processes.pop(key, None)
+
         processes[process_id]["reader"] = asyncio.create_task(collect())
         return {
             "ok": True,
@@ -337,6 +393,7 @@ def register_host_tools(mcp: FastMCP, config: dict[str, Any]) -> None:
     )
     def host_list_files(path: str = ".", max_entries: int = 500) -> dict[str, Any]:
         """List direct children of a directory with type, size and mode metadata."""
+        require_full_access_acknowledgement()
         resolved = resolve_access_path(config, path)
         limit = max(1, min(int(max_entries), 5_000))
         entries = []
@@ -368,25 +425,30 @@ def register_host_tools(mcp: FastMCP, config: dict[str, Any]) -> None:
         pattern: str, path: str = ".", glob: str | None = None, max_results: int = 500
     ) -> dict[str, Any]:
         """Search file contents with ripgrep and return matching lines."""
+        require_full_access_acknowledgement()
         resolved = resolve_access_path(config, path)
         arguments = ["rg", "--line-number", "--color", "never", "--max-count", str(max_results)]
         if glob:
             arguments.extend(["--glob", glob])
-        arguments.extend([pattern, str(resolved)])
+        arguments.extend(["--", pattern, str(resolved)])
         try:
             process = await asyncio.create_subprocess_exec(
                 *arguments,
+                start_new_session=True,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
         except FileNotFoundError:
             return {"ok": False, "error": "ripgrep (rg) is not installed"}
-        stdout_bytes, stderr_bytes = await process.communicate()
-        output, truncated = _clip(stdout_bytes.decode("utf-8", errors="replace"), max_output)
+        (output, truncated), (stderr, stderr_truncated), timed_out = await _capture(
+            process, max_output, max_timeout
+        )
         return {
             "ok": process.returncode in {0, 1},
             "exit_code": process.returncode,
             "matches": output,
             "truncated": truncated,
-            "stderr": stderr_bytes.decode("utf-8", errors="replace"),
+            "stderr": stderr,
+            "stderr_truncated": stderr_truncated,
+            "timed_out": timed_out,
         }

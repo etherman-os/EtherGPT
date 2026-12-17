@@ -18,6 +18,9 @@ from pathlib import Path
 from typing import Any
 
 from fastmcp import Client
+from starlette.middleware import Middleware
+
+from .local_auth import LocalAccess, local_key
 
 from . import __version__
 from .config import (
@@ -227,6 +230,8 @@ def command_serve(args: argparse.Namespace) -> int:
         port=int(gateway["port"]),
         path=gateway.get("mcp_path", "/mcp"),
         show_banner=not args.no_banner,
+        middleware=[Middleware(LocalAccess, config=path, port=int(gateway["port"]),
+                               mcp_path=gateway.get("mcp_path", "/mcp"))],
     )
     return 0
 
@@ -290,7 +295,11 @@ def command_run(args: argparse.Namespace) -> int:
                 "--no-banner",
             ]
         )
-        _wait_for_gateway(_gateway_base(config), child)
+        try:
+            _wait_for_gateway(_gateway_base(config), child)
+        except BaseException:
+            stop_process(child)
+            raise
         return child
 
     def start_tunnel(config: dict[str, Any], runtime_key: str) -> subprocess.Popen[Any]:
@@ -303,6 +312,7 @@ def command_run(args: argparse.Namespace) -> int:
         base = _gateway_base(config)
         environment = os.environ.copy()
         environment["CONTROL_PLANE_API_KEY"] = runtime_key
+        environment["ETHERGPT_LOCAL_GATEWAY_KEY"] = local_key(path, "gateway")
         return subprocess.Popen(
             [
                 binary,
@@ -310,6 +320,7 @@ def command_run(args: argparse.Namespace) -> int:
                 f"--control-plane.tunnel-id={tunnel_id}",
                 "--control-plane.api-key=env:CONTROL_PLANE_API_KEY",
                 f"--mcp.server-url={base}{config['gateway'].get('mcp_path', '/mcp')}",
+                "--mcp.extra-headers=X-EtherGPT-Key: env:ETHERGPT_LOCAL_GATEWAY_KEY",
                 "--mcp.connection-max-ttl=60m",
                 f"--health.listen-addr={tunnel['health_host']}:{tunnel['health_port']}",
                 "--log.level=info",
@@ -335,14 +346,24 @@ def command_run(args: argparse.Namespace) -> int:
         if state["complete"] and runtime_key:
             tunnel_process = start_tunnel(config, runtime_key)
 
+        retry_at = 0.0
+        retry_delay = 1.0
+        started = time.monotonic()
         while not stopping:
             gateway_code = gateway_process.poll()
             if gateway_code is not None:
                 return int(gateway_code or 0)
-            if tunnel_process is not None:
-                tunnel_code = tunnel_process.poll()
-                if tunnel_code is not None:
-                    return int(tunnel_code or 0)
+            now = time.monotonic()
+            if tunnel_process is not None and tunnel_process.poll() is not None:
+                if now - started >= 60:
+                    retry_delay = 1.0
+                print(f"Tunnel exited. Retrying in {retry_delay:g}s", file=sys.stderr, flush=True)
+                tunnel_process = None
+                retry_at = now + retry_delay
+                retry_delay = min(60.0, retry_delay * 2)
+            if tunnel_process is None and state["complete"] and runtime_key and now >= retry_at:
+                tunnel_process = start_tunnel(config, runtime_key)
+                started = now
 
             time.sleep(0.5)
             current_mtime = path.stat().st_mtime_ns if path.exists() else 0
@@ -363,8 +384,10 @@ def command_run(args: argparse.Namespace) -> int:
             state = current_state
             fingerprint = current_fingerprint
             gateway_process = start_gateway(config)
+            retry_at, retry_delay = 0.0, 1.0
             if state["complete"] and runtime_key:
                 tunnel_process = start_tunnel(config, runtime_key)
+                started = time.monotonic()
         return 0
     finally:
         stop_process(tunnel_process)
@@ -377,7 +400,7 @@ def command_status(args: argparse.Namespace) -> int:
     current_setup = setup_status(
         config, runtime_key_configured=bool(get_runtime_key())
     )
-    gateway = _http_json(f"{_gateway_base(config)}/api/status")
+    gateway = _http_json(f"{_gateway_base(config)}/readyz")
     tunnel = config["tunnel"]
     tunnel_base = f"http://{tunnel['health_host']}:{tunnel['health_port']}"
     payload = {
@@ -408,7 +431,9 @@ def command_status(args: argparse.Namespace) -> int:
         0
         if current_setup["complete"]
         and gateway
-        and payload["tunnel"]["health"].get("status") != "offline"
+        and gateway.get("status") == "ready"
+        and payload["tunnel"]["health"].get("status") in {"live", "healthy", "ok"}
+        and payload["tunnel"]["ready"].get("status") == "ready"
         else 1
     )
 
@@ -483,7 +508,7 @@ def command_mcp(args: argparse.Namespace) -> int:
                 "enabled": server.get("enabled", True),
                 "type": server["type"],
                 "expose": server.get("expose", "dynamic"),
-                "target": server.get("url") or server.get("command"),
+                "target": "<configured>",
             }
             for name, server in config.get("servers", {}).items()
         }
@@ -639,6 +664,7 @@ def command_ui(args: argparse.Namespace) -> int:
     if shutil.which(opener):
         subprocess.run([opener, url], check=False)
     print(url)
+    print("Dashboard key file:", _path(args.config).parent / "secrets" / "dashboard.key")
     return 0
 
 

@@ -77,7 +77,7 @@ struct EtherGPTLauncherApp {
         }
 
         func setupRequired() -> Bool? {
-            guard let url = URL(string: "http://127.0.0.1:8766/api/status"),
+            guard let url = URL(string: "http://127.0.0.1:8766/readyz"),
                   let data = try? Data(contentsOf: url),
                   let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let complete = payload["setup_complete"] as? Bool else { return nil }
@@ -85,13 +85,12 @@ struct EtherGPTLauncherApp {
         }
 
         for _ in 0..<40 {
-            if let required = setupRequired() {
-                if required {
-                    NSWorkspace.shared.open(URL(string: "http://127.0.0.1:8766/ui")!)
-                }
-                break
+            if setupRequired() != nil {
+                NSWorkspace.shared.open(URL(string: "http://127.0.0.1:8766/ui")!)
+                return
             }
             Thread.sleep(forTimeInterval: 0.25)
         }
+        fail("EtherGPT is still starting", CommandResult(status: 1, output: "Check the menu bar or open the gateway logs in ~/Library/Logs/EtherGPT."))
     }
 }

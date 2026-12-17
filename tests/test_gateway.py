@@ -73,7 +73,7 @@ async def test_dynamic_child_image_is_forwarded_as_top_level_content(
 
     images = [item for item in result.content if isinstance(item, ImageContent)]
     assert len(images) == 1
-    assert images[0].mimeType == "image/png"
+    assert images[0].mime_type == "image/png"
     assert images[0].data
     assert result.data["server"] == "sample"
     assert result.data["tool"] == "screenshot"
@@ -154,7 +154,7 @@ def test_dashboard_uses_enabled_disabled_toggle() -> None:
     assert ">Probe</button>" not in DASHBOARD_HTML
     assert "Setup required — press here" in DASHBOARD_HTML
     assert "Tunnel runtime API key" in DASHBOARD_HTML
-    assert "fetch('/api/setup'" in DASHBOARD_HTML
+    assert "apiFetch('/api/setup'" in DASHBOARD_HTML
 
 
 def test_dashboard_setup_saves_connection_without_exposing_key(

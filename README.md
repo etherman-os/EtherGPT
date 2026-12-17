@@ -73,7 +73,7 @@ cd EtherGPT
 ./install.sh
 ```
 
-The installer downloads the matching official `tunnel-client` release and verifies its published SHA-256 checksum when the binary is not already installed. On macOS it also installs the health menu-bar app. Set `ETHERGPT_SKIP_TUNNEL_INSTALL=1` or `ETHERGPT_SKIP_MENU=1` to manage either component yourself.
+The installer downloads the matching official `tunnel-client` release and verifies its published SHA-256 checksum on a fresh install or when upgrading from 0.0.11. On macOS it also installs the health menu-bar app. Set `ETHERGPT_SKIP_TUNNEL_INSTALL=1` or `ETHERGPT_SKIP_MENU=1` to manage either component yourself.
 
 When installation runs in a terminal, the first-time wizard opens automatically.
 If it was installed non-interactively, run:
@@ -198,6 +198,13 @@ Only use the system/root mode on a VPS intentionally dedicated to this trust mod
 ## MCP management
 
 ### Add an MCP from the dashboard
+
+Since 0.2.0, unlock the local dashboard with the **dashboard.key** file in
+`~/.config/ethergpt/secrets/`. On macOS use **Show Dashboard Key in Finder**
+and select the file on the unlock page. The page keeps the key in memory only.
+Use the administrative account on a headless machine and forward port 8766
+to the same local port over SSH. Keep both local keys private. The tunnel
+uses a separate, automatically configured gateway key.
 
 Open `http://127.0.0.1:8766/ui` or choose **Open Dashboard** from the macOS menu-bar app. The form at the bottom adds a remote Streamable HTTP MCP. Enter a short unique name and its full `/mcp` URL. Each registry row has an **Enabled / Disabled** toggle; the separate status pill reports the most recent connection check.
 

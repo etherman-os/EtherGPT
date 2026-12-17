@@ -41,9 +41,11 @@ cp "$ROOT_DIR/macos/Info.plist" "$APP_DIR/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :StandardOutPath string $HOME/Library/Logs/EtherGPT/menu.log" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :StandardErrorPath string $HOME/Library/Logs/EtherGPT/menu-error.log" "$PLIST"
 
-launchctl bootout "gui/$(id -u)" "$PLIST" >/dev/null 2>&1 || true
-launchctl enable "gui/$(id -u)/org.ethergpt.menu"
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+if [[ "${ETHERGPT_KEEP_OFFLINE:-0}" != "1" ]]; then
+  launchctl bootout "gui/$(id -u)" "$PLIST" >/dev/null 2>&1 || true
+  launchctl enable "gui/$(id -u)/org.ethergpt.menu"
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+fi
 
 touch "$APP_DIR"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"

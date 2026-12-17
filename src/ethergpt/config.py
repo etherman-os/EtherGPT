@@ -101,6 +101,10 @@ def _validate(config: dict[str, Any]) -> None:
     ):
         raise ValueError("access.acknowledged_full_access must be true or false")
     gateway = config.get("gateway", {})
+    if gateway.get("host") != "127.0.0.1" or config.get("tunnel", {}).get("health_host") != "127.0.0.1":
+        raise ValueError("Gateway and tunnel health listeners must use 127.0.0.1")
+    if not re.fullmatch(r"/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*", gateway.get("mcp_path", "/mcp")) or gateway.get("mcp_path", "/mcp").split("/")[1] in {"api", "ui", "healthz", "readyz"}:
+        raise ValueError("Invalid or reserved gateway.mcp_path")
     port = int(gateway.get("port", 0))
     if not 1 <= port <= 65535:
         raise ValueError("gateway.port must be between 1 and 65535")
@@ -224,6 +228,8 @@ def public_config(config: dict[str, Any]) -> dict[str, Any]:
     if tunnel_id:
         safe["tunnel"]["tunnel_id"] = f"{tunnel_id[:11]}...{tunnel_id[-4:]}"
     for server in safe.get("servers", {}).values():
+        for field in ("command", "url", "cwd"):
+            server.pop(field, None)
         for field in ("env", "headers"):
             if field in server:
                 server[field] = {key: "<configured>" for key in server[field]}

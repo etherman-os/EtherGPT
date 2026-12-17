@@ -20,12 +20,7 @@ case "$(uname -m)" in
   *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
-VERSION="${TUNNEL_CLIENT_VERSION:-}"
-if [[ -z "$VERSION" ]]; then
-  RELEASE_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' \
-    https://github.com/openai/tunnel-client/releases/latest)"
-  VERSION="${RELEASE_URL##*/}"
-fi
+VERSION="${TUNNEL_CLIENT_VERSION:-v0.0.23}"
 if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Could not resolve a valid tunnel-client release version: $VERSION" >&2
   exit 1
@@ -67,5 +62,6 @@ else
   mkdir -p "$HOME/.local/bin"
   TARGET="$HOME/.local/bin/tunnel-client"
 fi
-install -m 0755 "$BINARY" "$TARGET"
+install -m 0755 "$BINARY" "$TARGET.new.$$"
+mv -f "$TARGET.new.$$" "$TARGET"
 echo "Installed verified official tunnel-client: $TARGET"
