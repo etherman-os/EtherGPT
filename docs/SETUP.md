@@ -22,14 +22,14 @@ MCP registered in EtherGPT.
 
 ## 1. Choose a deployment
 
-- **macOS user service:** best for Blender, Roblox Studio, Rojo, and other apps
+- macOS user service: best for Blender, Roblox Studio, Rojo, and other apps
   running in the logged-in Mac session.
-- **Linux desktop user service:** runs with the logged-in Linux user's
+- Linux desktop user service: runs with the logged-in Linux user's
   permissions. Control it through the CLI/local dashboard; there is no Linux
   tray app yet.
-- **VPS user service:** safer default when ChatGPT only needs one deployment
+- VPS user service: safer default when ChatGPT only needs one deployment
   account and that account's files.
-- **VPS root/system service:** deliberately gives ChatGPT root administration
+- VPS root/system service: deliberately gives ChatGPT root administration
   through `host_*`. Prefer a dedicated VPS and working backups.
 
 Every simultaneously running machine needs its own tunnel.
@@ -281,6 +281,8 @@ ethergpt mcp add-url context7 https://mcp.context7.com/mcp
 ethergpt mcp add-url private https://example.com/mcp \
   --header 'Authorization=Bearer {env:PRIVATE_MCP_TOKEN}'
 ```
+
+For GitHub MCP and private Git repositories on a root VPS, see [GitHub MCP setup](GITHUB-MCP.md).
 
 ### Inspect and control
 
