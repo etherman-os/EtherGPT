@@ -60,6 +60,9 @@ class LocalAccess:
         if (host not in self.hosts or len(headers.getlist("host")) != 1
                 or (origin and origin != [f"http://{host}"])):
             response = JSONResponse({"error": "Invalid host or origin"}, status_code=403)
+        elif scope["method"] == "GET" and path.startswith("/.well-known/"):
+            # No OAuth metadata is published. A 403 here aborts tunnel startup.
+            response = JSONResponse({"error": "Not found"}, status_code=404)
         elif not public and (
             len(supplied) != 1 or not hmac.compare_digest(supplied[0].encode(), expected.encode())
         ):

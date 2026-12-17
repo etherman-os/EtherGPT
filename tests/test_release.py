@@ -23,6 +23,8 @@ def test_local_permissions_and_routes(tmp_path, monkeypatch):
         assert admin != tunnel
         assert (tmp_path / "secrets/dashboard.key").stat().st_mode & 0o777 == 0o600
         assert c.get("/ui").status_code == 200
+        assert c.get("/.well-known/oauth-protected-resource/mcp").status_code == 404
+        assert c.get("/.well-known/oauth-protected-resource").status_code == 404
         assert "hostname" not in c.get("/readyz").json()
         assert c.get("/api/status").status_code == 403
         assert c.get("/api/status", headers=tunnel).status_code == 403
